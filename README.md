@@ -1,7 +1,7 @@
 # RAW + JPEG stacker for Immich
 
 An Immich workflow plugin that groups a RAW file with the JPEG/HEIC the camera wrote alongside it
-(`DSC01234.ARW` + `DSC01234.JPG`) into a single **stack**. The timeline shows one photo (the JPEG by
+(`DSC01234.ARW` + `DSC01234.JPG`, or Google Camera `PXL_*.RAW-01.jpg` + `PXL_*.RAW-02.ORIGINAL.dng`, with or without a `.COVER` segment) into a single **stack**. The timeline shows one photo (the JPEG by
 default) with a stack badge; open it to get to the RAW.
 
 Built for Immich **v3.3.x** (tested against the v3.3.5 plugin API).
@@ -10,7 +10,8 @@ Built for Immich **v3.3.x** (tested against the v3.3.5 plugin API).
 
 - Runs on the **Metadata extraction** trigger, so capture time and camera are known.
 - For each new image whose extension is a RAW or JPEG/HEIC type, it searches your library for
-  **unstacked images with the same file name stem**, then keeps only those that:
+  **unstacked images with the same file name stem** (Google Camera qualifiers like `.RAW-01`,
+  `.RAW-02.ORIGINAL`, `.COVER` and `.MP` are stripped before comparing), then keeps only those that:
   - belong to the same user,
   - have the "other" kind of extension (RAW ↔ JPEG/HEIC; two JPEGs are never paired),
   - were taken within *Max time difference* seconds (default 2),

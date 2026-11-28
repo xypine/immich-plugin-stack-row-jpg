@@ -105,6 +105,25 @@ export const splitFileName = (fileName: string): { stem: string; ext: string } |
   return { stem: fileName.slice(0, index), ext: fileName.slice(index + 1).toLowerCase() };
 };
 
+/**
+ * Google Camera (Pixel) RAW+JPEG pairs do not share a stem verbatim. Two naming
+ * variants exist across Pixel generations:
+ *   PXL_<timestamp>.RAW-01.jpg  +  PXL_<timestamp>.RAW-02.ORIGINAL.dng       (newer Pixels)
+ *   PXL_<timestamp>.RAW-01.COVER.jpg  +  PXL_<timestamp>.RAW-02.ORIGINAL.dng (older Pixels)
+ * with optional motion-photo markers ("PXL_….RAW-01.MP.COVER.jpg") and mode segments
+ * kept before the tail ("PXL_….NIGHT.RAW-01.COVER.jpg"). Strip the trailing
+ * ".RAW-NN[.MP][.COVER|.ORIGINAL]" qualifier so both files of a pair normalize to the
+ * same stem; other names ("DSC01234", "trip.day1", "PXL_….PORTRAIT-01.COVER") are
+ * returned unchanged.
+ */
+const GOOGLE_CAMERA_RAW_TAIL = /\.raw-\d+(?:\.mp)?(?:\.(?:cover|original))?$/i;
+
+export const normalizeStem = (stem: string): string => {
+  const stripped = stem.replace(GOOGLE_CAMERA_RAW_TAIL, '');
+  // never reduce a name to nothing (".RAW-01.COVER.jpg")
+  return stripped.length > 0 ? stripped : stem;
+};
+
 export const getKind = (fileName: string, config: StackerConfig): FileKind | undefined => {
   const parts = splitFileName(fileName);
   if (!parts) {
@@ -158,7 +177,7 @@ export const getEligibility = (
   if (!parts || !kind) {
     return { ok: false, reason: `extension not configured (${asset.originalFileName})` };
   }
-  return { ok: true, kind, stem: parts.stem };
+  return { ok: true, kind, stem: normalizeStem(parts.stem) };
 };
 
 /** Filter search results down to the assets that belong in the same stack as `asset`. */

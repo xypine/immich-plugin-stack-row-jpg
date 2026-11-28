@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   type AssetLike,
   findSiblings,
+  normalizeStem,
   orderForStack,
   parseExtensionList,
   resolveConfig,
@@ -84,11 +85,69 @@ describe('splitFileName', () => {
   });
 });
 
+describe('normalizeStem', () => {
+  it('strips Google Camera RAW pair qualifiers (newer Pixel naming, no COVER)', () => {
+    assert.equal(normalizeStem('PXL_20261118_103608480.RAW-01'), 'PXL_20261118_103608480');
+    assert.equal(normalizeStem('PXL_20261118_103608480.RAW-02.ORIGINAL'), 'PXL_20261118_103608480');
+  });
+
+  it('strips Google Camera RAW pair qualifiers (older Pixel naming, with COVER)', () => {
+    assert.equal(normalizeStem('PXL_20250730_025841098.RAW-01.COVER'), 'PXL_20250730_025841098');
+    assert.equal(normalizeStem('PXL_20250730_025841098.RAW-01.MP.COVER'), 'PXL_20250730_025841098');
+    assert.equal(normalizeStem('PXL_20250730_025841098.RAW-02.ORIGINAL'), 'PXL_20250730_025841098');
+  });
+
+  it('keeps mode segments, and never reduces a stem to nothing', () => {
+    assert.equal(normalizeStem('PXL_20250730_025841098.NIGHT.RAW-01.COVER'), 'PXL_20250730_025841098.NIGHT');
+    assert.equal(normalizeStem('.RAW-01.COVER'), '.RAW-01.COVER');
+  });
+
+  it('leaves plain and dotted stems alone, including non-RAW qualifiers', () => {
+    assert.equal(normalizeStem('DSC01234'), 'DSC01234');
+    assert.equal(normalizeStem('trip.day1'), 'trip.day1');
+    assert.equal(normalizeStem('holiday.2024.final'), 'holiday.2024.final');
+    assert.equal(normalizeStem('PXL_20250730_025841098.PORTRAIT-01.COVER'), 'PXL_20250730_025841098.PORTRAIT-01.COVER');
+    assert.equal(normalizeStem('PXL_20250730_025841098.MP'), 'PXL_20250730_025841098.MP');
+  });
+});
+
 describe('findSiblings', () => {
   it('pairs RAW and JPEG with the same stem', () => {
     const jpg = asset('DSC01234.JPG');
     const raw = asset('DSC01234.ARW');
     assert.deepEqual(findSiblings(jpg, [jpg, raw], config), [raw]);
+  });
+
+  it('pairs Google Camera (Pixel) RAW+JPEG names that differ after the stem', () => {
+    const pixel = { make: 'Google', model: 'Pixel 9' };
+    const jpg = asset('PXL_20261118_103608480.RAW-01.jpg', { exifInfo: pixel });
+    const dng = asset('PXL_20261118_103608480.RAW-02.ORIGINAL.dng', { exifInfo: pixel });
+    assert.deepEqual(findSiblings(jpg, [dng], config), [dng]);
+    assert.deepEqual(findSiblings(dng, [jpg], config), [jpg]);
+  });
+
+  it('also pairs the older COVER naming variant', () => {
+    const pixel = { make: 'Google', model: 'Pixel 6 Pro' };
+    const jpg = asset('PXL_20250730_025841098.RAW-01.COVER.jpg', { exifInfo: pixel });
+    const dng = asset('PXL_20250730_025841098.RAW-02.ORIGINAL.dng', { exifInfo: pixel });
+    assert.deepEqual(findSiblings(jpg, [dng], config), [dng]);
+  });
+
+  it('keeps night-mode shots apart from normal shots of the same second', () => {
+    const pixel = { make: 'Google', model: 'Pixel 9' };
+    const jpg = asset('PXL_20250730_025841098.NIGHT.RAW-01.COVER.jpg', { exifInfo: pixel });
+    const dng = asset('PXL_20250730_025841098.RAW-02.ORIGINAL.dng', { exifInfo: pixel });
+    assert.deepEqual(findSiblings(jpg, [dng], config), []);
+    const nightDng = asset('PXL_20250730_025841098.NIGHT.RAW-02.ORIGINAL.dng', { exifInfo: pixel });
+    assert.deepEqual(findSiblings(jpg, [dng, nightDng], config), [nightDng]);
+  });
+
+  it('does not pair a Pixel RAW with an unrelated PXL shot of the same day', () => {
+    const jpg = asset('PXL_20261118_103608480.RAW-01.jpg', { exifInfo: { make: 'Google', model: 'Pixel 9' } });
+    assert.deepEqual(
+      findSiblings(jpg, [asset('PXL_20261119_201010101.RAW-02.ORIGINAL.dng', { exifInfo: { make: 'Google', model: 'Pixel 9' } })], config),
+      [],
+    );
   });
 
   it('is case-insensitive on stem and extension', () => {
@@ -199,6 +258,18 @@ describe('stackAsset', () => {
     assert.equal(calls[0].headers?.['x-api-key'], 'key');
     assert.equal(calls[1].url, 'http://localhost:2283/api/stacks');
     assert.deepEqual(calls[1].body, { assetIds: [jpg.id, raw.id] });
+  });
+
+  it('stacks a Pixel RAW+JPEG pair, searching by the normalized stem', () => {
+    const jpg = asset('PXL_20261118_103608480.RAW-01.jpg', { exifInfo: { make: 'Google', model: 'Pixel 9' } });
+    const dng = asset('PXL_20261118_103608480.RAW-02.ORIGINAL.dng', { exifInfo: { make: 'Google', model: 'Pixel 9' } });
+    const { request, calls } = fakeServer([jpg, dng]);
+
+    const result = stackAsset(dng, config, request);
+
+    assert.equal(result.action, 'stacked');
+    assert.deepEqual(result.assetIds, [jpg.id, dng.id]);
+    assert.deepEqual(calls[0].body.filter.originalFileName, { startsWith: 'PXL_20261118_103608480.' });
   });
 
   it('waits when the sibling has not been uploaded yet', () => {
